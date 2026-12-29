@@ -100,11 +100,12 @@ def _plural(n: int, one: str, few: str, many: str) -> str:
     return many
 
 
-def current_time():
-    now = datetime.datetime.now()
+def get_current_time() -> str:
+    return datetime.datetime.now().strftime("%H:%M")
 
-    hours = now.hour
-    minutes = now.minute
+
+def current_time():
+    hours, minutes = map(int, get_current_time().split(":"))
 
     hours_word = NUMBERS_TO_WORDS[hours][0]
     minutes_word = NUMBERS_TO_WORDS[minutes][1]
@@ -128,3 +129,19 @@ cmds = [current_time]
 
 for intent, cmd in zip(intents, cmds):
     intents[intent]["cmd"] = cmd
+
+intents["current_time"]["tool"] = {
+    "handler": get_current_time,
+    "spec": {
+        "type": "function",
+        "function": {
+            "name": "get_current_time",
+            "description": "Возвращает текущее локальное время системы в формате HH:MM.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False,
+            },
+        },
+    },
+}

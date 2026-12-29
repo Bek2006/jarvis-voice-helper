@@ -3,7 +3,9 @@ import sys
 import json
 import random
 import os.path
+from http.client import HTTPException
 from pathlib import Path
+from urllib.request import Request, urlopen
 
 from pymorphy3 import MorphAnalyzer  # Для лемматизации
 
@@ -304,6 +306,86 @@ class VoiceHelper:
         if intent:
             self.intents[tuple(intent)[0]]["cmd"]()
 
+    # ----- Groq Tool Calling ----- #
+
+    def _groq_completion(self, api_key, model_id, messages, tools, tool_choice):
+        request = Request(
+            "https://api.groq.com/openai/v1/chat/completions",
+            data=json.dumps({
+                "model": model_id,
+                "messages": messages,
+                "tools": tools,
+                "tool_choice": tool_choice,
+            }).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+        )
+        with urlopen(request, timeout=10) as response:
+            return json.load(response)["choices"][0]["message"]
+
+    def ask_groq(self, text: str) -> str | None:
+        api_key = os.getenv("GROQ_API_KEY", "").strip()
+        model_id = os.getenv("GROQ_MODEL", "").strip()
+        tool = self.intents.get("current_time", {}).get("tool")
+        if not api_key or not model_id or not tool:
+            return None
+
+        tools = [tool["spec"]]
+        messages = [
+            {"role": "system", "content": (
+                "Ты голосовой помощник Jarvis. Используй инструмент только для "
+                "запросов текущего локального времени. После получения результата "
+                "кратко произнеси время по-русски словами."
+            )},
+            {"role": "user", "content": text},
+        ]
+
+        try:
+            message = self._groq_completion(api_key, model_id, messages, tools, "auto")
+            calls = message.get("tool_calls") or []
+            if not isinstance(calls, list) or len(calls) != 1:
+                return None
+
+            call = calls[0]
+            function = call["function"]
+            call_id = call["id"]
+            if (
+                call["type"] != "function"
+                or not isinstance(call_id, str)
+                or not call_id.strip()
+                or function["name"] != tool["spec"]["function"]["name"]
+                or json.loads(function["arguments"]) != {}
+            ):
+                return None
+
+            messages.append({"role": "assistant", "tool_calls": [call]})
+            messages.append({
+                "role": "tool",
+                "tool_call_id": call_id,
+                "content": tool["handler"](),
+            })
+            answer = self._groq_completion(api_key, model_id, messages, tools, "none")
+            content = answer.get("content")
+            if not answer.get("tool_calls") and isinstance(content, str):
+                return content.strip() or None
+        except (OSError, HTTPException, ValueError, KeyError, IndexError, TypeError, AttributeError):
+            return None
+        return None
+
+    def process_command(self, text: str) -> None:
+        self.query["text"] = text.lower()
+        self.query["norm_text"] = self.normalize(self.query["text"])
+        self.query["intent"] = self.get_intent(self.query["norm_text"])
+        cprint(f'> {self.query["text"]}', "light_yellow")
+        cprint(f'norm > {self.query["norm_text"]}', "light_yellow")
+        cprint(f'intent > {self.query["intent"]}', "light_yellow")
+        if self.query["intent"]:
+            self.exe_intent(self.query["intent"])
+            return
+        self.say(self.ask_groq(text) or "Команда не распознана.")
+
     # ----- Wake-Word_Detection ----- #
 
     def detect_wake_word(self, threshold=0.6) -> bool:
@@ -417,20 +499,15 @@ class VoiceHelper:
                 if self.detect_wake_word():
                     cprint("\tJarvis is activated", "cyan")
                     self.say_random(self.listen_phrases)
-                    self.query["text"] = self.recognize_online().lower()
+                    text = self.recognize_online()
 
-                    while not self.query["text"] and self.query["text"] != "хватить слушать":
+                    while not text:
                         self.say("я вас не расслышал. Скажите еще раз")
-                        self.query["text"] = self.recognize_online()
+                        text = self.recognize_online()
 
-                    if self.query["text"] == "хватить слушать":
+                    if text.lower() == "хватить слушать":
                         continue
 
-                    cprint(f'> {self.query["text"]}', "light_yellow")
-                    self.query["norm_text"] = self.normalize(self.query["text"])
-                    cprint(f'norm > {self.query["norm_text"]}', "light_yellow")
-                    self.query["intent"] = self.get_intent(self.query["norm_text"])
-                    cprint(f'intent > {self.query["intent"]}', "light_yellow")
-                    self.exe_intent(self.query["intent"])
+                    self.process_command(text)
         except (KeyboardInterrupt, SystemExit):
             self.shutdown()
