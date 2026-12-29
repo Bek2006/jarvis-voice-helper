@@ -7,6 +7,7 @@ from http.client import HTTPException
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+from dotenv import load_dotenv
 from pymorphy3 import MorphAnalyzer  # Для лемматизации
 
 import speech_recognition as sr  # Для Speech-To-Text
@@ -116,6 +117,7 @@ class VoiceHelper:
             с помощью метода detect_wake_word(self, threshold=0.1) -> bool
     """
     def __init__(self):
+        load_dotenv(Path(root) / ".env", override=False, interpolate=False)
         self.plugins_path = os.path.join(root, "plugins")
         self.intents = {}
         self.query = {

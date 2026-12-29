@@ -2,9 +2,11 @@
 
 ## Тестовый вызов инструмента времени через Groq
 
-В среде, из которой запускается Jarvis, задай `GROQ_API_KEY` через хранилище
-секретов или экспортируй его в оболочке. В `GROQ_MODEL` укажи ID модели с
-поддержкой **Local Tool Calling** из [документации Groq](https://console.groq.com/docs/tool-use).
+Скопируй `.env.example` в `.env` в корне проекта. Заполни `GROQ_API_KEY` и
+укажи в `GROQ_MODEL` ID модели с поддержкой **Local Tool Calling** из
+[документации Groq](https://console.groq.com/docs/tool-use).
+Jarvis загружает `.env` при запуске. Переменные, уже заданные в окружении,
+имеют приоритет. Файл `.env` исключён из Git.
 Затем запусти `python main.py` в обычном окружении Jarvis с моделями и аудио.
 
 - «Который час?» обрабатывается локально.
@@ -22,4 +24,4 @@ Groq получает исходный текст фразы только при
 python -m unittest discover -s tests -p test_groq_time.py
 ```
 
-Для этой проверки нужны `pymorphy3`, `thefuzz`, `numpy`, `termcolor` и `colorama`.
+Для этой проверки нужны `pymorphy3`, `thefuzz`, `numpy`, `termcolor`, `colorama` и `python-dotenv`.
