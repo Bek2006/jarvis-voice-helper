@@ -5,6 +5,7 @@ import random
 import os.path
 from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from dotenv import load_dotenv
@@ -310,6 +311,10 @@ class VoiceHelper:
 
     # ----- Groq Tool Calling ----- #
 
+    def _groq_debug(self, message: str) -> None:
+        if os.getenv("GROQ_DEBUG", "").strip() == "1":
+            cprint(f"[Groq Tool Calling] {message}", "cyan")
+
     def _groq_completion(self, api_key, model_id, messages, tools, tool_choice):
         request = Request(
             "https://api.groq.com/openai/v1/chat/completions",
@@ -331,7 +336,12 @@ class VoiceHelper:
         api_key = os.getenv("GROQ_API_KEY", "").strip()
         model_id = os.getenv("GROQ_MODEL", "").strip()
         tool = self.intents.get("current_time", {}).get("tool")
-        if not api_key or not model_id or not tool:
+        if not api_key or not model_id:
+            missing = "GROQ_API_KEY" if not api_key else "GROQ_MODEL"
+            self._groq_debug(f"Запрос пропущен. Не задана переменная {missing}.")
+            return None
+        if not tool:
+            self._groq_debug("Запрос пропущен. Инструмент get_current_time не загружен.")
             return None
 
         tools = [tool["spec"]]
@@ -345,9 +355,14 @@ class VoiceHelper:
         ]
 
         try:
+            self._groq_debug("Локальная команда не найдена. Запрашиваю выбор инструмента.")
             message = self._groq_completion(api_key, model_id, messages, tools, "auto")
             calls = message.get("tool_calls") or []
+            if calls == []:
+                self._groq_debug("Модель не запросила вызов инструмента.")
+                return None
             if not isinstance(calls, list) or len(calls) != 1:
+                self._groq_debug("Ожидался один вызов инструмента.")
                 return None
 
             call = calls[0]
@@ -360,20 +375,28 @@ class VoiceHelper:
                 or function["name"] != tool["spec"]["function"]["name"]
                 or json.loads(function["arguments"]) != {}
             ):
+                self._groq_debug("Вызов отклонён. Проверьте имя, ID и аргументы инструмента.")
                 return None
 
+            self._groq_debug("Выполняю get_current_time.")
+            result = tool["handler"]()
+            self._groq_debug(f"get_current_time вернул {result}. Отправляю результат в Groq.")
             messages.append({"role": "assistant", "tool_calls": [call]})
             messages.append({
                 "role": "tool",
                 "tool_call_id": call_id,
-                "content": tool["handler"](),
+                "content": result,
             })
             answer = self._groq_completion(api_key, model_id, messages, tools, "none")
             content = answer.get("content")
-            if not answer.get("tool_calls") and isinstance(content, str):
-                return content.strip() or None
-        except (OSError, HTTPException, ValueError, KeyError, IndexError, TypeError, AttributeError):
-            return None
+            if not answer.get("tool_calls") and isinstance(content, str) and content.strip():
+                self._groq_debug("Итоговый ответ получен. Передаю на озвучивание.")
+                return content.strip()
+            self._groq_debug("Groq не вернул итоговый текстовый ответ.")
+        except HTTPError as error:
+            self._groq_debug(f"Ошибка HTTP {error.code} от Groq.")
+        except (OSError, HTTPException, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
+            self._groq_debug(f"Вызов прерван ({type(error).__name__}).")
         return None
 
     def process_command(self, text: str) -> None:
@@ -384,6 +407,7 @@ class VoiceHelper:
         cprint(f'norm > {self.query["norm_text"]}', "light_yellow")
         cprint(f'intent > {self.query["intent"]}', "light_yellow")
         if self.query["intent"]:
+            self._groq_debug("Найдена локальная команда. Запрос к Groq пропущен.")
             self.exe_intent(self.query["intent"])
             return
         self.say(self.ask_groq(text) or "Команда не распознана.")

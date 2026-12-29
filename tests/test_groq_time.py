@@ -9,7 +9,7 @@ from pathlib import Path
 import sys
 import unittest
 from unittest.mock import Mock, patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,6 +126,35 @@ class GroqTimeTests(unittest.TestCase):
         self.vh.process_command("Который час?")
         self.vh.say_random.assert_called_once()
         self.http.assert_called_once()
+
+    def test_debug_reports_successful_tool_call(self):
+        self.http.side_effect = [
+            response(tool_calls=[tool_call()]),
+            response(content="Сейчас семь часов пять минут."),
+        ]
+        with patch.dict(os.environ, {"GROQ_DEBUG": "1"}), patch.object(self.voice, "cprint") as output:
+            self.vh.ask_groq(FALLBACK_PHRASE)
+
+        log = "\n".join(call.args[0] for call in output.call_args_list)
+        self.assertIn("Выполняю get_current_time", log)
+        self.assertIn("07:05", log)
+        self.assertIn("Итоговый ответ получен", log)
+        self.assertNotIn(FALLBACK_PHRASE, log)
+        self.assertNotIn(GROQ_ENV["GROQ_API_KEY"], log)
+
+    def test_debug_reports_http_status_only_when_enabled(self):
+        self.http.side_effect = HTTPError(
+            "https://api.groq.com", 401, GROQ_ENV["GROQ_API_KEY"], None, None,
+        )
+        with patch.object(self.voice, "cprint") as output:
+            with patch.dict(os.environ, {"GROQ_DEBUG": "0"}):
+                self.assertIsNone(self.vh.ask_groq(FALLBACK_PHRASE))
+            output.assert_not_called()
+
+            with patch.dict(os.environ, {"GROQ_DEBUG": "1"}):
+                self.assertIsNone(self.vh.ask_groq(FALLBACK_PHRASE))
+            output.assert_called_with("[Groq Tool Calling] Ошибка HTTP 401 от Groq.", "cyan")
+            self.assertNotIn(GROQ_ENV["GROQ_API_KEY"], str(output.call_args_list))
 
     def test_missing_settings_keep_local_mode(self):
         for name in GROQ_ENV:
